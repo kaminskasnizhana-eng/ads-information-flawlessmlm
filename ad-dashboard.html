@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Лаборатория рекламы — кампании и гипотезы</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useMemo, useRef } = React;
+
+// ---------- design tokens ----------
+const C = {
+  paper: "#F4F5F1", paperLine: "#E4E6DE", ink: "#20241F", inkSoft: "#5B6157",
+  panel: "#FFFFFF", border: "#DADDD3", accent: "#33513F", accentSoft: "#DCE7DE",
+  amber: "#B5842A", amberSoft: "#F3E6C8", red: "#A6402F", redSoft: "#F3DED8",
+  blue: "#33506B", blueSoft: "#DDE5EA",
+};
+const DISPLAY_FONT = "'Iowan Old Style','Palatino Linotype',Georgia,serif";
+const MONO_FONT = "'SF Mono',Menlo,'Courier New',monospace";
+const BODY_FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif";
+const uid = () => Math.random().toString(36).slice(2, 10);
+const STORE_KEY_C = "ad_lab_campaigns";
+const STORE_KEY_H = "ad_lab_hypotheses";
+
+// ---------- minimal icon set ----------
+function Icon({ name, size = 14 }) {
+  const s = { width: size, height: size, stroke: "currentColor", fill: "none", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" };
+  switch (name) {
+    case "search": return <svg viewBox="0 0 24 24" {...s}><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/></svg>;
+    case "plus": return <svg viewBox="0 0 24 24" {...s}><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>;
+    case "x": return <svg viewBox="0 0 24 24" {...s}><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>;
+    case "trash": return <svg viewBox="0 0 24 24" {...s}><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg>;
+    case "pencil": return <svg viewBox="0 0 24 24" {...s}><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>;
+    case "up": return <svg viewBox="0 0 24 24" {...s}><polyline points="18 15 12 9 6 15"/></svg>;
+    case "down": return <svg viewBox="0 0 24 24" {...s}><polyline points="6 9 12 15 18 9"/></svg>;
+    case "right": return <svg viewBox="0 0 24 24" {...s}><polyline points="9 6 15 12 9 18"/></svg>;
+    case "upload": return <svg viewBox="0 0 24 24" {...s}><path d="M12 16V4"/><polyline points="6 9 12 3 18 9"/><path d="M4 17v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>;
+    case "flask": return <svg viewBox="0 0 24 24" {...s}><path d="M9 3h6"/><path d="M10 3v6l-6 10a1 1 0 0 0 1 1.5h14a1 1 0 0 0 1-1.5L14 9V3"/></svg>;
+    case "grid": return <svg viewBox="0 0 24 24" {...s}><rect x="3" y="3" width="8" height="8"/><rect x="13" y="3" width="8" height="8"/><rect x="3" y="13" width="8" height="8"/><rect x="13" y="13" width="8" height="8"/></svg>;
+    case "trendup": return <svg viewBox="0 0 24 24" {...s}><polyline points="3 17 9 11 13 15 21 6"/><polyline points="14 6 21 6 21 13"/></svg>;
+    case "trenddown": return <svg viewBox="0 0 24 24" {...s}><polyline points="3 7 9 13 13 9 21 18"/><polyline points="14 18 21 18 21 11"/></svg>;
+    case "minus": return <svg viewBox="0 0 24 24" {...s}><line x1="5" y1="12" x2="19" y2="12"/></svg>;
+    case "save": return <svg viewBox="0 0 24 24" {...s}><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>;
+    case "layers": return <svg viewBox="0 0 24 24" {...s}><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>;
+    default: return null;
+  }
+}
+
+function emptyAdset() {
+  return { id: uid(), name: "", spend: 0, impressions: 0, clicks: 0, conversions: 0, revenue: 0 };
+}
+const CAMPAIGN_FIELDS_DEFAULT = () => ({
+  id: uid(), platform: "Google Ads", name: "", description: "", status: "Активна",
+  startDate: "", endDate: "", budget: 0, spend: 0, impressions: 0, clicks: 0, conversions: 0, revenue: 0, notes: "",
+  adsets: [],
+});
+const HYPOTHESIS_FIELDS_DEFAULT = () => ({
+  id: uid(), date: new Date().toISOString().slice(0, 10), title: "", description: "",
+  relatedCampaign: "", status: "Идея", metric: "", result: "", conclusion: "", nextStep: "",
+});
+
+const DEFAULT_CAMPAIGNS = () => ([
+  {
+    id: uid(),
+    platform: "Facebook Ads",
+    name: "EN | Leadform | ONLY USA Region",
+    description: "Lead-gen (заполнение формы), рынок США, мужчины 25-54, только iOS 14+.",
+    status: "Активна",
+    startDate: "2026-07-03",
+    endDate: "",
+    budget: 9,
+    spend: 48.04,
+    impressions: 1443,
+    clicks: 29,
+    conversions: 8,
+    revenue: 0,
+    notes: "Бюджет 3$/день на группу (3 группы = 9$/день). ID кампании 120243066437910123.",
+    adsets: [
+      { id: uid(), name: "USA | MLM&Founders", spend: 20.36, impressions: 530, clicks: 0, conversions: 2, revenue: 0 },
+      { id: uid(), name: "USA | MLM&Software", spend: 16.69, impressions: 530, clicks: 0, conversions: 1, revenue: 0 },
+      { id: uid(), name: "USA | MLM&Business", spend: 10.99, impressions: 383, clicks: 0, conversions: 5, revenue: 0 },
+    ],
+  },
+]);
+
+const PLATFORMS = ["Google Ads", "Facebook Ads", "Instagram Ads", "TikTok Ads", "YouTube Ads", "VK Ads", "Yandex Direct", "Другое"];
+const CAMPAIGN_STATUSES = ["Активна", "На паузе", "Завершена", "Тест", "Отклонена"];
+const HYPOTHESIS_STATUSES = ["Идея", "В работе", "Завершена", "Отклонена"];
+const STATUS_COLORS = {
+  "Активна": { bg: C.accentSoft, fg: C.accent }, "На паузе": { bg: C.amberSoft, fg: C.amber },
+  "Завершена": { bg: C.accentSoft, fg: C.accent }, "Тест": { bg: C.blueSoft, fg: C.blue },
+  "Отклонена": { bg: C.redSoft, fg: C.red }, "Идея": { bg: "#EAEAE4", fg: C.inkSoft }, "В работе": { bg: C.blueSoft, fg: C.blue },
+};
+
+function fmtMoney(n){ return !isFinite(n) ? "—" : "$" + Math.round(n*100)/100 + ""; }
+function fmtMoney0(n){ return !isFinite(n) ? "—" : "$" + Math.round(n).toLocaleString("en-US"); }
+function fmtNum(n){ return !isFinite(n) ? "—" : Math.round(n).toLocaleString("en-US"); }
+function fmtPct(n){ return !isFinite(n) ? "—" : (n*100).toFixed(2) + "%"; }
+function fmtX(n){ return !isFinite(n) ? "—" : n.toFixed(2) + "x"; }
+
+// campaign totals: if adsets exist, sum from them (clicks falls back to manual top-level value if all adsets report 0 clicks)
+function campaignTotals(c) {
+  const adsets = c.adsets || [];
+  if (adsets.length === 0) {
+    return { spend: c.spend, impressions: c.impressions, clicks: c.clicks, conversions: c.conversions, revenue: c.revenue };
+  }
+  const spend = adsets.reduce((s, a) => s + Number(a.spend||0), 0);
+  const impressions = adsets.reduce((s, a) => s + Number(a.impressions||0), 0);
+  const conversions = adsets.reduce((s, a) => s + Number(a.conversions||0), 0);
+  const revenue = adsets.reduce((s, a) => s + Number(a.revenue||0), 0);
+  const clicksFromAdsets = adsets.reduce((s, a) => s + Number(a.clicks||0), 0);
+  const clicks = clicksFromAdsets > 0 ? clicksFromAdsets : Number(c.clicks || 0);
+  return { spend, impressions, clicks, conversions, revenue };
+}
+function deriveMetrics(totals){
+  const ctr = totals.impressions > 0 ? totals.clicks / totals.impressions : 0;
+  const cpc = totals.clicks > 0 ? totals.spend / totals.clicks : 0;
+  const cpa = totals.conversions > 0 ? totals.spend / totals.conversions : 0;
+  const roas = totals.spend > 0 ? totals.revenue / totals.spend : 0;
+  return { ctr, cpc, cpa, roas };
+}
+
+const ALIASES = {
+  platform: ["platform","платформа","источник"],
+  name: ["name","campaign","название","название кампании","кампания"],
+  adset: ["adset","ad set","название группы объявлений","группа объявлений","группа"],
+  description: ["description","описание","цель","описание / цель"],
+  status: ["status","статус","статус показа"],
+  startDate: ["startdate","start date","дата старта","начало"],
+  endDate: ["enddate","end date","дата окончания","конец"],
+  budget: ["budget","бюджет"],
+  spend: ["spend","cost","расход","затраты","потраченная сумма (usd)","потраченная сумма"],
+  impressions: ["impressions","показы"],
+  clicks: ["clicks","клики","клики (все)","ссылка клики"],
+  conversions: ["conversions","конверсии","результат","результаты"],
+  revenue: ["revenue","доход"],
+  notes: ["notes","заметки","комментарий"],
+};
+function findKey(row, field){
+  const aliases = ALIASES[field];
+  for (const k of Object.keys(row)) if (aliases.includes(k.trim().toLowerCase())) return k;
+  return null;
+}
+function toNumber(v){
+  if (v === undefined || v === null || v === "") return 0;
+  const n = parseFloat(String(v).replace(/[^0-9.\-]/g, ""));
+  return isFinite(n) ? n : 0;
+}
+const STATUS_TRANSLATE = { active: "Активна", paused: "На паузе", completed: "Завершена", archived: "Отклонена" };
+
+function parseCampaignCSV(text){
+  const parsed = Papa.parse(text, { header: true, skipEmptyLines: true });
+  const headerKeys = parsed.meta.fields || [];
+  const looksLikeFacebook = headerKeys.some((h) => ["потраченная сумма (usd)","id группы объявлений","название группы объявлений"].includes(h.trim().toLowerCase()));
+
+  const rawRows = parsed.data.map((row) => {
+    const c = CAMPAIGN_FIELDS_DEFAULT();
+    c.adsetName = "";
+    for (const field of Object.keys(ALIASES)) {
+      const key = findKey(row, field);
+      if (key === null) continue;
+      const val = row[key];
+      if (field === "adset") { c.adsetName = val || ""; continue; }
+      if (["budget","spend","impressions","clicks","conversions","revenue"].includes(field)) c[field] = toNumber(val);
+      else c[field] = val ?? "";
+    }
+    if (looksLikeFacebook && !findKey(row, "platform")) c.platform = "Facebook Ads";
+    if (c.status) {
+      const norm = STATUS_TRANSLATE[String(c.status).trim().toLowerCase()];
+      if (norm) c.status = norm;
+    }
+    return c;
+  }).filter((c) => c.name);
+
+  const groups = {};
+  const order = [];
+  for (const row of rawRows) {
+    const key = row.name;
+    if (!groups[key]) { groups[key] = []; order.push(key); }
+    groups[key].push(row);
+  }
+  return order.map((name) => {
+    const rows = groups[name];
+    const base = { ...rows[0] };
+    delete base.adsetName;
+    if (rows.length > 1) {
+      base.adsets = rows.map((r) => ({
+        id: uid(), name: r.adsetName || "Группа", spend: r.spend, impressions: r.impressions,
+        clicks: r.clicks, conversions: r.conversions, revenue: r.revenue,
+      }));
+      base.budget = rows.reduce((s, r) => s + r.budget, 0);
+    } else {
+      base.adsets = [];
+    }
+    return base;
+  });
+}
+
+function Badge({ label }) {
+  const colors = STATUS_COLORS[label] || { bg: "#EEE", fg: "#555" };
+  return <span style={{ background: colors.bg, color: colors.fg, fontFamily: MONO_FONT, fontSize: 11, padding: "3px 8px", borderRadius: 3, letterSpacing: 0.3, whiteSpace: "nowrap", display: "inline-block" }}>{label}</span>;
+}
+function IconBtn({ onClick, title, name, danger }) {
+  return (
+    <button onClick={onClick} title={title}
+      style={{ border: `1px solid ${C.border}`, background: C.panel, borderRadius: 4, width: 28, height: 28, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: danger ? C.red : C.inkSoft }}
+      onMouseEnter={(e) => (e.currentTarget.style.background = danger ? C.redSoft : "#F0F1EC")}
+      onMouseLeave={(e) => (e.currentTarget.style.background = C.panel)}>
+      <Icon name={name} size={13} />
+    </button>
+  );
+}
+function Field({ label, children, span }) {
+  return <label style={{ display: "flex", flexDirection: "column", gap: 4, gridColumn: span ? `span ${span}` : undefined }}>
+    <span style={{ fontSize: 11, color: C.inkSoft, fontFamily: MONO_FONT, letterSpacing: 0.3, textTransform: "uppercase" }}>{label}</span>
+    {children}
+  </label>;
+}
+const inputStyle = { border: `1px solid ${C.border}`, borderRadius: 4, padding: "7px 9px", fontFamily: BODY_FONT, fontSize: 13.5, color: C.ink, background: C.panel, outline: "none" };
+function TextInput(props){ return <input {...props} style={{ ...inputStyle, ...(props.style||{}) }} />; }
+function TextArea(props){ return <textarea {...props} style={{ ...inputStyle, resize: "vertical", minHeight: 60, ...(props.style||{}) }} />; }
+function Select({ options, ...props }){ return <select {...props} style={{ ...inputStyle, ...(props.style||{}) }}>{options.map((o) => <option key={o} value={o}>{o}</option>)}</select>; }
+
+function Modal({ title, onClose, children, onSave }) {
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(32,36,31,0.45)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50, padding: 20 }} onClick={onClose}>
+      <div onClick={(e) => e.stopPropagation()} style={{ background: C.panel, borderRadius: 8, width: "100%", maxWidth: 720, maxHeight: "88vh", overflowY: "auto", boxShadow: "0 20px 60px rgba(0,0,0,0.25)", border: `1px solid ${C.border}` }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "16px 20px", borderBottom: `1px solid ${C.border}`, position: "sticky", top: 0, background: C.panel }}>
+          <h3 style={{ margin: 0, fontFamily: DISPLAY_FONT, fontSize: 18, color: C.ink }}>{title}</h3>
+          <button onClick={onClose} style={{ border: "none", background: "none", cursor: "pointer", color: C.inkSoft }}><Icon name="x" size={18} /></button>
+        </div>
+        <div style={{ padding: 20 }}>{children}</div>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, padding: "14px 20px", borderTop: `1px solid ${C.border}`, position: "sticky", bottom: 0, background: C.panel }}>
+          <button onClick={onClose} style={{ border: `1px solid ${C.border}`, background: C.panel, borderRadius: 5, padding: "8px 16px", fontFamily: BODY_FONT, fontSize: 13, cursor: "pointer", color: C.inkSoft }}>Отмена</button>
+          <button onClick={onSave} style={{ border: "none", background: C.accent, color: "#fff", borderRadius: 5, padding: "8px 16px", fontFamily: BODY_FONT, fontSize: 13, cursor: "pointer", display: "flex", alignItems: "center", gap: 6 }}><Icon name="save" size={14} /> Сохранить</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+function StatCard({ label, value, sub, trendGood }) {
+  return (
+    <div style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 6, padding: "14px 16px", display: "flex", flexDirection: "column", gap: 4, minWidth: 140, flex: 1 }}>
+      <span style={{ fontSize: 10.5, color: C.inkSoft, fontFamily: MONO_FONT, letterSpacing: 0.5, textTransform: "uppercase" }}>{label}</span>
+      <span style={{ fontFamily: MONO_FONT, fontSize: 22, color: C.ink, fontWeight: 600 }}>{value}</span>
+      {sub && <span style={{ fontSize: 11.5, color: trendGood === undefined ? C.inkSoft : trendGood ? C.accent : C.red, display: "flex", alignItems: "center", gap: 3 }}>
+        {trendGood === true && <Icon name="trendup" size={12} />}
+        {trendGood === false && <Icon name="trenddown" size={12} />}
+        {trendGood === undefined && <Icon name="minus" size={12} />}
+        {sub}
+      </span>}
+    </div>
+  );
+}
+
+function App() {
+  const [tab, setTab] = useState("campaigns");
+  const [campaigns, setCampaigns] = useState([]);
+  const [hypotheses, setHypotheses] = useState([]);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    try {
+      const c = localStorage.getItem(STORE_KEY_C);
+      if (c) setCampaigns(JSON.parse(c));
+      else setCampaigns(DEFAULT_CAMPAIGNS());
+    } catch(e) { setCampaigns(DEFAULT_CAMPAIGNS()); }
+    try { const h = localStorage.getItem(STORE_KEY_H); if (h) setHypotheses(JSON.parse(h)); } catch(e) {}
+    setLoaded(true);
+  }, []);
+  useEffect(() => { if (loaded) localStorage.setItem(STORE_KEY_C, JSON.stringify(campaigns)); }, [campaigns, loaded]);
+  useEffect(() => { if (loaded) localStorage.setItem(STORE_KEY_H, JSON.stringify(hypotheses)); }, [hypotheses, loaded]);
+
+  return (
+    <div style={{ minHeight: "100vh", background: C.paper, fontFamily: BODY_FONT, color: C.ink,
+      backgroundImage: `linear-gradient(${C.paperLine} 1px, transparent 1px), linear-gradient(90deg, ${C.paperLine} 1px, transparent 1px)`, backgroundSize: "28px 28px" }}>
+      <div style={{ maxWidth: 1180, margin: "0 auto", padding: "28px 24px 60px" }}>
+        <header style={{ marginBottom: 22 }}>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
+            <h1 style={{ fontFamily: DISPLAY_FONT, fontSize: 30, margin: 0, color: C.ink }}>Лаборатория рекламы</h1>
+            <span style={{ fontFamily: MONO_FONT, fontSize: 12, color: C.inkSoft }}>кампании · группы · гипотезы</span>
+          </div>
+        </header>
+        <nav style={{ display: "flex", gap: 6, marginBottom: 22, borderBottom: `1px solid ${C.border}` }}>
+          {[{ id: "campaigns", label: "Кампании", icon: "grid" }, { id: "hypotheses", label: "Гипотезы", icon: "flask" }].map((t) => {
+            const active = tab === t.id;
+            return <button key={t.id} onClick={() => setTab(t.id)} style={{ border: "none", background: "none", cursor: "pointer", padding: "10px 14px", fontFamily: BODY_FONT, fontSize: 14, color: active ? C.accent : C.inkSoft, borderBottom: active ? `2px solid ${C.accent}` : "2px solid transparent", display: "flex", alignItems: "center", gap: 6, marginBottom: -1 }}>
+              <Icon name={t.icon} size={15} /> {t.label}
+            </button>;
+          })}
+        </nav>
+        {tab === "campaigns" ? <CampaignsTab campaigns={campaigns} setCampaigns={setCampaigns} hypotheses={hypotheses} />
+          : <HypothesesTab hypotheses={hypotheses} setHypotheses={setHypotheses} campaigns={campaigns} />}
+      </div>
+    </div>
+  );
+}
+
+function CampaignsTab({ campaigns, setCampaigns, hypotheses }) {
+  const [query, setQuery] = useState("");
+  const [platformFilter, setPlatformFilter] = useState("Все");
+  const [statusFilter, setStatusFilter] = useState("Все");
+  const [sortKey, setSortKey] = useState("name");
+  const [sortDir, setSortDir] = useState("asc");
+  const [editing, setEditing] = useState(null);
+  const [showModal, setShowModal] = useState(false);
+  const [expanded, setExpanded] = useState({});
+  const fileRef = useRef(null);
+
+  const enriched = useMemo(() => campaigns.map((c) => {
+    const totals = campaignTotals(c);
+    return { ...c, ...totals, ...deriveMetrics(totals) };
+  }), [campaigns]);
+
+  const filtered = useMemo(() => {
+    let list = enriched.filter((c) => {
+      if (platformFilter !== "Все" && c.platform !== platformFilter) return false;
+      if (statusFilter !== "Все" && c.status !== statusFilter) return false;
+      if (query && !(`${c.name} ${c.description}`.toLowerCase().includes(query.toLowerCase()))) return false;
+      return true;
+    });
+    list.sort((a, b) => {
+      const va = a[sortKey], vb = b[sortKey];
+      let cmp = typeof va === "number" ? va - vb : String(va).localeCompare(String(vb), "ru");
+      return sortDir === "asc" ? cmp : -cmp;
+    });
+    return list;
+  }, [enriched, platformFilter, statusFilter, query, sortKey, sortDir]);
+
+  const totals = useMemo(() => {
+    const rows = campaigns.map(campaignTotals);
+    const spend = rows.reduce((s, c) => s + Number(c.spend||0), 0);
+    const revenue = rows.reduce((s, c) => s + Number(c.revenue||0), 0);
+    const clicks = rows.reduce((s, c) => s + Number(c.clicks||0), 0);
+    const impressions = rows.reduce((s, c) => s + Number(c.impressions||0), 0);
+    const conversions = rows.reduce((s, c) => s + Number(c.conversions||0), 0);
+    const roas = spend > 0 ? revenue / spend : 0;
+    const ctr = impressions > 0 ? clicks / impressions : 0;
+    const cpa = conversions > 0 ? spend / conversions : 0;
+    return { spend, revenue, roas, ctr, cpa, conversions };
+  }, [campaigns]);
+
+  function openNew(){ setEditing(CAMPAIGN_FIELDS_DEFAULT()); setShowModal(true); }
+  function openEdit(c){ setEditing(JSON.parse(JSON.stringify(campaigns.find((x) => x.id === c.id)))); setShowModal(true); }
+  function saveEditing(){
+    if (!editing.name.trim()) return;
+    setCampaigns((prev) => prev.some((c) => c.id === editing.id) ? prev.map((c) => (c.id === editing.id ? editing : c)) : [...prev, editing]);
+    setShowModal(false); setEditing(null);
+  }
+  function remove(id){ if (!confirm("Удалить кампанию?")) return; setCampaigns((prev) => prev.filter((c) => c.id !== id)); }
+  function handleFile(e){
+    const file = e.target.files[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => { const rows = parseCampaignCSV(String(reader.result)); setCampaigns((prev) => [...prev, ...rows]); };
+    reader.readAsText(file); e.target.value = "";
+  }
+  function sortBy(key){ if (sortKey === key) setSortDir((d) => (d === "asc" ? "desc" : "asc")); else { setSortKey(key); setSortDir("asc"); } }
+  function toggleExpand(id){ setExpanded((prev) => ({ ...prev, [id]: !prev[id] })); }
+
+  function addAdset(){ setEditing({ ...editing, adsets: [...editing.adsets, emptyAdset()] }); }
+  function updateAdset(id, field, value){
+    setEditing({ ...editing, adsets: editing.adsets.map((a) => a.id === id ? { ...a, [field]: field === "name" ? value : toNumber(value) } : a) });
+  }
+  function removeAdset(id){ setEditing({ ...editing, adsets: editing.adsets.filter((a) => a.id !== id) }); }
+
+  const columns = [
+    { key: "platform", label: "Платформа" }, { key: "name", label: "Кампания" }, { key: "status", label: "Статус" },
+    { key: "spend", label: "Расход" }, { key: "conversions", label: "Конв." }, { key: "ctr", label: "CTR" },
+    { key: "cpa", label: "CPA" }, { key: "roas", label: "ROAS" },
+  ];
+  const relatedHypCount = (name) => hypotheses.filter((h) => h.relatedCampaign === name).length;
+
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 12, marginBottom: 20, flexWrap: "wrap" }}>
+        <StatCard label="Расход" value={fmtMoney0(totals.spend)} />
+        <StatCard label="Доход" value={fmtMoney0(totals.revenue)} />
+        <StatCard label="ROAS" value={fmtX(totals.roas)} sub={totals.roas >= 1 ? "выше окупаемости" : "ниже окупаемости"} trendGood={totals.roas >= 1} />
+        <StatCard label="CTR" value={fmtPct(totals.ctr)} />
+        <StatCard label="CPA / CPL" value={fmtMoney(totals.cpa)} />
+        <StatCard label="Конверсии" value={fmtNum(totals.conversions)} />
+      </div>
+
+      <div style={{ display: "flex", gap: 10, marginBottom: 14, flexWrap: "wrap", alignItems: "center" }}>
+        <div style={{ position: "relative", flex: "1 1 220px" }}>
+          <div style={{ position: "absolute", left: 9, top: 10, color: C.inkSoft }}><Icon name="search" size={14} /></div>
+          <TextInput placeholder="Поиск по названию или описанию…" value={query} onChange={(e) => setQuery(e.target.value)} style={{ paddingLeft: 30, width: "100%" }} />
+        </div>
+        <Select options={["Все", ...PLATFORMS]} value={platformFilter} onChange={(e) => setPlatformFilter(e.target.value)} />
+        <Select options={["Все", ...CAMPAIGN_STATUSES]} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} />
+        <input ref={fileRef} type="file" accept=".csv" onChange={handleFile} style={{ display: "none" }} />
+        <button onClick={() => fileRef.current.click()} style={{ border: `1px solid ${C.border}`, background: C.panel, borderRadius: 5, padding: "8px 12px", fontSize: 13, cursor: "pointer", display: "flex", alignItems: "center", gap: 6, color: C.ink }}><Icon name="upload" size={14} /> Импорт CSV</button>
+        <button onClick={openNew} style={{ border: "none", background: C.accent, color: "#fff", borderRadius: 5, padding: "8px 14px", fontSize: 13, cursor: "pointer", display: "flex", alignItems: "center", gap: 6 }}><Icon name="plus" size={14} /> Добавить кампанию</button>
+      </div>
+
+      {campaigns.length === 0 && <div style={{ padding: 30, textAlign: "center", color: C.inkSoft, border: `1px dashed ${C.border}`, borderRadius: 8, background: C.panel }}>
+        Пока нет данных. Загрузите CSV-экспорт из рекламного кабинета или добавьте кампанию вручную.
+      </div>}
+
+      {campaigns.length > 0 && <div style={{ overflowX: "auto", background: C.panel, border: `1px solid ${C.border}`, borderRadius: 8 }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+          <thead><tr>
+            <th style={{ borderBottom: `1px solid ${C.border}`, width: 30 }}></th>
+            {columns.map((col) => <th key={col.key} onClick={() => sortBy(col.key)} style={{ textAlign: "left", padding: "10px 12px", cursor: "pointer", userSelect: "none", fontFamily: MONO_FONT, fontSize: 11, color: C.inkSoft, textTransform: "uppercase", borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap" }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>{col.label}{sortKey === col.key && <Icon name={sortDir === "asc" ? "up" : "down"} size={12} />}</span>
+            </th>)}
+            <th style={{ borderBottom: `1px solid ${C.border}` }}></th>
+          </tr></thead>
+          <tbody>
+            {filtered.map((c) => {
+              const hasAdsets = c.adsets && c.adsets.length > 0;
+              const isOpen = !!expanded[c.id];
+              return (
+              <React.Fragment key={c.id}>
+                <tr style={{ borderBottom: isOpen ? "none" : `1px solid ${C.paperLine}` }}
+                  onMouseEnter={(e) => (e.currentTarget.style.background = "#FAFAF6")}
+                  onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                >
+                  <td style={{ padding: "10px 6px", textAlign: "center" }}>
+                    {hasAdsets && <button onClick={() => toggleExpand(c.id)} style={{ border: "none", background: "none", cursor: "pointer", color: C.inkSoft, display: "flex" }}>
+                      <Icon name={isOpen ? "down" : "right"} size={13} />
+                    </button>}
+                  </td>
+                  <td style={{ padding: "10px 12px", color: C.inkSoft }}>{c.platform}</td>
+                  <td style={{ padding: "10px 12px" }}>
+                    <div style={{ fontWeight: 600 }}>{c.name}</div>
+                    {c.description && <div style={{ fontSize: 12, color: C.inkSoft, maxWidth: 260 }}>{c.description}</div>}
+                    <div style={{ display: "flex", gap: 10, marginTop: 2 }}>
+                      {hasAdsets && <div style={{ fontSize: 11, color: C.blue, display: "flex", alignItems: "center", gap: 3 }}><Icon name="layers" size={11} /> {c.adsets.length} групп(ы)</div>}
+                      {relatedHypCount(c.name) > 0 && <div style={{ fontSize: 11, color: C.blue, display: "flex", alignItems: "center", gap: 3 }}><Icon name="flask" size={11} /> {relatedHypCount(c.name)} гипотез(ы)</div>}
+                    </div>
+                  </td>
+                  <td style={{ padding: "10px 12px" }}><Badge label={c.status} /></td>
+                  <td style={{ padding: "10px 12px", fontFamily: MONO_FONT }}>{fmtMoney0(c.spend)}</td>
+                  <td style={{ padding: "10px 12px", fontFamily: MONO_FONT }}>{fmtNum(c.conversions)}</td>
+                  <td style={{ padding: "10px 12px", fontFamily: MONO_FONT }}>{fmtPct(c.ctr)}</td>
+                  <td style={{ padding: "10px 12px", fontFamily: MONO_FONT }}>{fmtMoney(c.cpa)}</td>
+                  <td style={{ padding: "10px 12px", fontFamily: MONO_FONT, color: c.roas >= 1 ? C.accent : C.red, fontWeight: 600 }}>{fmtX(c.roas)}</td>
+                  <td style={{ padding: "10px 12px" }}><div style={{ display: "flex", gap: 6 }}><IconBtn onClick={() => openEdit(c)} title="Редактировать" name="pencil" /><IconBtn onClick={() => remove(c.id)} title="Удалить" name="trash" danger /></div></td>
+                </tr>
+                {hasAdsets && isOpen && (
+                  <tr style={{ borderBottom: `1px solid ${C.paperLine}` }}>
+                    <td></td>
+                    <td colSpan={columns.length} style={{ padding: "4px 12px 16px 12px", background: "#FAFAF7" }}>
+                      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
+                        <thead><tr>
+                          {["Группа", "Показы", "Клики", "Расход", "Конверсии", "CPL / CPA"].map((h) => (
+                            <th key={h} style={{ textAlign: "left", padding: "6px 10px", fontFamily: MONO_FONT, fontSize: 10.5, color: C.inkSoft, textTransform: "uppercase", borderBottom: `1px solid ${C.border}` }}>{h}</th>
+                          ))}
+                        </tr></thead>
+                        <tbody>
+                          {c.adsets.map((a) => {
+                            const cpl = a.conversions > 0 ? a.spend / a.conversions : NaN;
+                            return (
+                              <tr key={a.id}>
+                                <td style={{ padding: "6px 10px", fontWeight: 500 }}>{a.name}</td>
+                                <td style={{ padding: "6px 10px", fontFamily: MONO_FONT }}>{fmtNum(a.impressions)}</td>
+                                <td style={{ padding: "6px 10px", fontFamily: MONO_FONT }}>{a.clicks ? fmtNum(a.clicks) : "—"}</td>
+                                <td style={{ padding: "6px 10px", fontFamily: MONO_FONT }}>{fmtMoney(a.spend)}</td>
+                                <td style={{ padding: "6px 10px", fontFamily: MONO_FONT }}>{fmtNum(a.conversions)}</td>
+                                <td style={{ padding: "6px 10px", fontFamily: MONO_FONT, fontWeight: 600 }}>{isFinite(cpl) ? fmtMoney(cpl) : "—"}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </td>
+                    <td></td>
+                  </tr>
+                )}
+              </React.Fragment>
+            );})}
+          </tbody>
+        </table>
+      </div>}
+
+      {showModal && editing && (
+        <Modal title={campaigns.some((c) => c.id === editing.id) ? "Редактировать кампанию" : "Новая кампания"}
+          onClose={() => { setShowModal(false); setEditing(null); }} onSave={saveEditing}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+            <Field label="Платформа"><Select options={PLATFORMS} value={editing.platform} onChange={(e) => setEditing({ ...editing, platform: e.target.value })} /></Field>
+            <Field label="Статус"><Select options={CAMPAIGN_STATUSES} value={editing.status} onChange={(e) => setEditing({ ...editing, status: e.target.value })} /></Field>
+            <Field label="Название" span={2}><TextInput value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} placeholder="Например: Ретаргетинг — тёплая база" /></Field>
+            <Field label="Описание / цель" span={2}><TextArea value={editing.description} onChange={(e) => setEditing({ ...editing, description: e.target.value })} /></Field>
+            <Field label="Дата старта"><TextInput type="date" value={editing.startDate} onChange={(e) => setEditing({ ...editing, startDate: e.target.value })} /></Field>
+            <Field label="Дата окончания"><TextInput type="date" value={editing.endDate} onChange={(e) => setEditing({ ...editing, endDate: e.target.value })} /></Field>
+            <Field label="Бюджет"><TextInput type="number" value={editing.budget} onChange={(e) => setEditing({ ...editing, budget: toNumber(e.target.value) })} /></Field>
+          </div>
+
+          <div style={{ marginTop: 18 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+              <span style={{ fontSize: 11, color: C.inkSoft, fontFamily: MONO_FONT, letterSpacing: 0.3, textTransform: "uppercase" }}>Группы объявлений</span>
+              <button onClick={addAdset} type="button" style={{ border: `1px solid ${C.border}`, background: C.panel, borderRadius: 5, padding: "5px 10px", fontSize: 12, cursor: "pointer", display: "flex", alignItems: "center", gap: 5, color: C.ink }}><Icon name="plus" size={12} /> Добавить группу</button>
+            </div>
+
+            {editing.adsets.length === 0 && (
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr 1fr", gap: 10, opacity: 0.6 }}>
+                <Field label="Показы"><TextInput type="number" value={editing.impressions} onChange={(e) => setEditing({ ...editing, impressions: toNumber(e.target.value) })} /></Field>
+                <Field label="Клики"><TextInput type="number" value={editing.clicks} onChange={(e) => setEditing({ ...editing, clicks: toNumber(e.target.value) })} /></Field>
+                <Field label="Расход"><TextInput type="number" value={editing.spend} onChange={(e) => setEditing({ ...editing, spend: toNumber(e.target.value) })} /></Field>
+                <Field label="Конверсии"><TextInput type="number" value={editing.conversions} onChange={(e) => setEditing({ ...editing, conversions: toNumber(e.target.value) })} /></Field>
+                <Field label="Доход"><TextInput type="number" value={editing.revenue} onChange={(e) => setEditing({ ...editing, revenue: toNumber(e.target.value) })} /></Field>
+              </div>
+            )}
+
+            {editing.adsets.length > 0 && (
+              <>
+                <div style={{ fontSize: 12, color: C.inkSoft, marginBottom: 10 }}>
+                  Клики по кампании (если группы их не считают): {" "}
+                  <input type="number" value={editing.clicks} onChange={(e) => setEditing({ ...editing, clicks: toNumber(e.target.value) })} style={{ ...inputStyle, width: 90, padding: "4px 6px" }} />
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {editing.adsets.map((a) => (
+                    <div key={a.id} style={{ display: "grid", gridTemplateColumns: "1.6fr 1fr 1fr 1fr 1fr 1fr auto", gap: 8, alignItems: "end", padding: 10, border: `1px solid ${C.border}`, borderRadius: 6 }}>
+                      <Field label="Группа"><TextInput value={a.name} onChange={(e) => updateAdset(a.id, "name", e.target.value)} placeholder="Название группы" /></Field>
+                      <Field label="Показы"><TextInput type="number" value={a.impressions} onChange={(e) => updateAdset(a.id, "impressions", e.target.value)} /></Field>
+                      <Field label="Клики"><TextInput type="number" value={a.clicks} onChange={(e) => updateAdset(a.id, "clicks", e.target.value)} /></Field>
+                      <Field label="Расход"><TextInput type="number" value={a.spend} onChange={(e) => updateAdset(a.id, "spend", e.target.value)} /></Field>
+                      <Field label="Конверсии"><TextInput type="number" value={a.conversions} onChange={(e) => updateAdset(a.id, "conversions", e.target.value)} /></Field>
+                      <Field label="Доход"><TextInput type="number" value={a.revenue} onChange={(e) => updateAdset(a.id, "revenue", e.target.value)} /></Field>
+                      <IconBtn onClick={() => removeAdset(a.id)} title="Удалить группу" name="trash" danger />
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+
+          <div style={{ marginTop: 16 }}>
+            <Field label="Заметки"><TextArea value={editing.notes} onChange={(e) => setEditing({ ...editing, notes: e.target.value })} /></Field>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function HypothesesTab({ hypotheses, setHypotheses, campaigns }) {
+  const [statusFilter, setStatusFilter] = useState("Все");
+  const [query, setQuery] = useState("");
+  const [editing, setEditing] = useState(null);
+  const [showModal, setShowModal] = useState(false);
+  const filtered = useMemo(() => hypotheses
+    .filter((h) => (statusFilter === "Все" ? true : h.status === statusFilter))
+    .filter((h) => (query ? `${h.title} ${h.description}`.toLowerCase().includes(query.toLowerCase()) : true))
+    .sort((a, b) => (b.date||"").localeCompare(a.date||"")), [hypotheses, statusFilter, query]);
+
+  function openNew(){ setEditing(HYPOTHESIS_FIELDS_DEFAULT()); setShowModal(true); }
+  function openEdit(h){ setEditing({ ...h }); setShowModal(true); }
+  function saveEditing(){
+    if (!editing.title.trim()) return;
+    setHypotheses((prev) => prev.some((h) => h.id === editing.id) ? prev.map((h) => (h.id === editing.id ? editing : h)) : [editing, ...prev]);
+    setShowModal(false); setEditing(null);
+  }
+  function remove(id){ if (!confirm("Удалить гипотезу?")) return; setHypotheses((prev) => prev.filter((h) => h.id !== id)); }
+  const counts = HYPOTHESIS_STATUSES.map((s) => ({ status: s, count: hypotheses.filter((h) => h.status === s).length }));
+
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 12, marginBottom: 20, flexWrap: "wrap" }}>
+        {counts.map((c) => <StatCard key={c.status} label={c.status} value={c.count} />)}
+      </div>
+      <div style={{ display: "flex", gap: 10, marginBottom: 14, flexWrap: "wrap", alignItems: "center" }}>
+        <div style={{ position: "relative", flex: "1 1 220px" }}>
+          <div style={{ position: "absolute", left: 9, top: 10, color: C.inkSoft }}><Icon name="search" size={14} /></div>
+          <TextInput placeholder="Поиск по гипотезам…" value={query} onChange={(e) => setQuery(e.target.value)} style={{ paddingLeft: 30, width: "100%" }} />
+        </div>
+        <Select options={["Все", ...HYPOTHESIS_STATUSES]} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} />
+        <button onClick={openNew} style={{ border: "none", background: C.accent, color: "#fff", borderRadius: 5, padding: "8px 14px", fontSize: 13, cursor: "pointer", display: "flex", alignItems: "center", gap: 6 }}><Icon name="plus" size={14} /> Новая гипотеза</button>
+      </div>
+      {hypotheses.length === 0 && <div style={{ padding: 30, textAlign: "center", color: C.inkSoft, border: `1px dashed ${C.border}`, borderRadius: 8, background: C.panel }}>
+        Журнал пуст. Добавьте первую гипотезу: что тестируем, почему, и какой результат считать успехом.
+      </div>}
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        {filtered.map((h) => <div key={h.id} style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
+            <div style={{ flex: 1 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4, flexWrap: "wrap" }}>
+                <Badge label={h.status} />
+                <span style={{ fontFamily: MONO_FONT, fontSize: 11, color: C.inkSoft }}>{h.date}</span>
+                {h.relatedCampaign && <span style={{ fontSize: 11.5, color: C.blue }}>· {h.relatedCampaign}</span>}
+              </div>
+              <div style={{ fontFamily: DISPLAY_FONT, fontSize: 16.5, color: C.ink, marginBottom: 4 }}>{h.title}</div>
+              {h.description && <div style={{ fontSize: 13, color: C.inkSoft, marginBottom: 6 }}>{h.description}</div>}
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 8 }}>
+                {h.metric && <div style={{ fontSize: 12.5 }}><b style={{ color: C.inkSoft }}>Метрика успеха:</b> {h.metric}</div>}
+                {h.result && <div style={{ fontSize: 12.5 }}><b style={{ color: C.inkSoft }}>Результат:</b> {h.result}</div>}
+                {h.conclusion && <div style={{ fontSize: 12.5 }}><b style={{ color: C.inkSoft }}>Вывод:</b> {h.conclusion}</div>}
+                {h.nextStep && <div style={{ fontSize: 12.5 }}><b style={{ color: C.inkSoft }}>Дальше:</b> {h.nextStep}</div>}
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+              <IconBtn onClick={() => openEdit(h)} title="Редактировать" name="pencil" />
+              <IconBtn onClick={() => remove(h.id)} title="Удалить" name="trash" danger />
+            </div>
+          </div>
+        </div>)}
+      </div>
+      {showModal && editing && <Modal title={hypotheses.some((h) => h.id === editing.id) ? "Редактировать гипотезу" : "Новая гипотеза"} onClose={() => { setShowModal(false); setEditing(null); }} onSave={saveEditing}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+          <Field label="Дата"><TextInput type="date" value={editing.date} onChange={(e) => setEditing({ ...editing, date: e.target.value })} /></Field>
+          <Field label="Статус"><Select options={HYPOTHESIS_STATUSES} value={editing.status} onChange={(e) => setEditing({ ...editing, status: e.target.value })} /></Field>
+          <Field label="Гипотеза" span={2}><TextInput value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value })} placeholder="Что мы предполагаем?" /></Field>
+          <Field label="Связанная кампания" span={2}><Select options={["", ...campaigns.map((c) => c.name)]} value={editing.relatedCampaign} onChange={(e) => setEditing({ ...editing, relatedCampaign: e.target.value })} /></Field>
+          <Field label="Описание / обоснование" span={2}><TextArea value={editing.description} onChange={(e) => setEditing({ ...editing, description: e.target.value })} /></Field>
+          <Field label="Метрика успеха" span={2}><TextInput value={editing.metric} onChange={(e) => setEditing({ ...editing, metric: e.target.value })} placeholder="Например: CTR > 1.5%" /></Field>
+          <Field label="Результат" span={2}><TextArea value={editing.result} onChange={(e) => setEditing({ ...editing, result: e.target.value })} /></Field>
+          <Field label="Вывод" span={2}><TextArea value={editing.conclusion} onChange={(e) => setEditing({ ...editing, conclusion: e.target.value })} /></Field>
+          <Field label="Что делаем дальше" span={2}><TextArea value={editing.nextStep} onChange={(e) => setEditing({ ...editing, nextStep: e.target.value })} /></Field>
+        </div>
+      </Modal>}
+    </div>
+  );
+}
+
+const root = ReactDOM.createRoot(document.getElementById("root"));
+root.render(<App />);
+</script>
+</body>
+</html>
